@@ -73,3 +73,44 @@ type Db interface {
 ```
 
 This allows us to pass state into the transaction inside a `MutateContext`. The Update method is also smart and won't start an update transaction if we're already inside of one. This will let us call multiple commands in the same transaction, without having to change the APIs.
+
+## `change.Context`
+The storage library doesn't care about the data being threaded through. That will be managed by the fabric and edge components. Rather than storing each piece of data independently in the `context.Context` we're going to use a data structure to store things together.
+
+```golang
+type Context struct {
+	Attributes map[string]string
+	RaftIndex  uint64
+}
+```
+
+We have some utility methods to make using a change context more ergnomic. Here is how a change context is created for edge REST requests.
+
+```golang
+func (rc *RequestContext) NewChangeContext() *change.Context {
+	src := fmt.Sprintf("rest[auth=edge/host=%v/method=%v/remote=%v]", rc.GetRequest().Host, rc.GetRequest().Method, rc.GetRequest().RemoteAddr)
+	changeCtx := change.New().SetSource(src)
+
+	if rc.Identity != nil {
+		changeCtx.SetChangeAuthorId(rc.Identity.Id).SetChangeAuthorName(rc.Identity.Name)
+	}
+
+	if rc.Request.Form.Has("traceId") {
+		changeCtx.SetTraceId(rc.Request.Form.Get("traceId"))
+	}
+	return changeCtx
+}
+```
+
+We also have some ways to easily move to and from `context.Context` or `MutateContext`. We also need to be able to thread contexts through raft commands. This is why there are methods to translate `*change.Context` instances to and from protobuf.
+
+```golang
+
+func (self *Context) GetContext() context.Context { ... }
+func (self *Context) NewMutateContext() boltz.MutateContext { ... }
+func (self *Context) AddToContext(ctx context.Context) context.Context { ... }
+func (self *Context) ToProtoBuf() *cmd_pb.ChangeContext { ... }
+
+func FromContext(ctx context.Context) *Context { ... }
+func FromProtoBuf(ctx *cmd_pb.ChangeContext) *Context { ... }
+```
