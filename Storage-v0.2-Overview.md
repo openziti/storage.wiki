@@ -114,3 +114,8 @@ func (self *Context) ToProtoBuf() *cmd_pb.ChangeContext { ... }
 func FromContext(ctx context.Context) *Context { ... }
 func FromProtoBuf(ctx *cmd_pb.ChangeContext) *Context { ... }
 ```
+
+## Generics/Store API Changes
+In 0.1 we had `ListStore` and `CrudStore`. `ListStore` was focused on store configuration and querying operations while `CrudStore` extended `ListStore` with CRUD operations. 
+
+This separation was a function of how the library developed and wasn't a useful distinction. In 0.2 we have the following 
