@@ -19,3 +19,57 @@ The store API was written pre-generics. If we can make the API safer or more exp
 
 ### General API tidying
 If we can remove unused bits or reorganize things to make them clearer or simpler, let's do so.
+
+# Implementation
+
+## Context Threading
+The v0.1 API for update transactions looks like:
+
+```golang
+type Db interface {
+	Update(fn func(tx *bbolt.Tx) error) error
+        ...
+}
+```
+
+which matches the `bbolt.Db` interface. The create/update/delete operations on store do take a `MutateContext`, which looks like:
+
+```golang
+type MutateContext interface {
+	Tx() *bbolt.Tx
+	AddEvent(em events.EventEmmiter, name events.EventName, entity Entity)
+	IsSystemContext() bool
+	GetSystemContext() MutateContext
+}
+```
+
+This has some state, in that you can register events to be fired on transaction commit. However, other state cannot be passed through. To achieve our goals, then, these two APIs were updated.
+
+```golang
+type MutateContext interface {
+	Tx() *bbolt.Tx
+	AddPreCommitAction(func(ctx MutateContext) error)
+	RunPreCommitActions() error
+	AddCommitAction(func())
+	setTx(tx *bbolt.Tx) MutateContext
+	IsSystemContext() bool
+	GetSystemContext() MutateContext
+	Context() context.Context
+	UpdateContext(func(ctx context.Context) context.Context) MutateContext
+}
+```
+
+The `MutateContext` now contains a `context.Context`, which allows us to pass through arbitrary state. The `fabric` and `edge` projects care about the specifics of the state, but in `storage` we just want some mechanism to store the state and aren't going to dictate the format of it. We've also generalized the eventing so you can add a pre-commit or post-commit action, which could be event related or not. 
+
+**NOTE**: Replacing `MutateContext` with `context.Context` was considered, but would have been very unergonomic. `context.Context` is entirely untyped so every time we wanted to grab the `Tx` we would have call some helper function to do it. Every use of the context would have involved casting and helper functions. Here we've go the context, and if need be we could turn things inside-out and store the `MutateContext` inside the `context.Context` if we needed to pass through to some context oriented function.  
+
+The `Update` method has been changed to take a `MutateContext` as does the func called inside the transaction.
+
+```golang
+type Db interface {
+	Update(ctx MutateContext, fn func(ctx MutateContext) error) error
+        ...
+}
+```
+
+This allows us to pass state into the transaction inside a `MutateContext`. The Update method is also smart and won't start an update transaction if we're already inside of one. This will let us call multiple commands in the same transaction, without having to change the APIs.
