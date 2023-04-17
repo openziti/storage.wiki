@@ -49,7 +49,7 @@ This has some state, in that you can register events to be fired on transaction 
 type MutateContext interface {
 	Tx() *bbolt.Tx
 	AddPreCommitAction(func(ctx MutateContext) error)
-	RunPreCommitActions() error
+	runPreCommitActions() error
 	AddCommitAction(func())
 	setTx(tx *bbolt.Tx) MutateContext
 	IsSystemContext() bool
