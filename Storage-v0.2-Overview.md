@@ -118,4 +118,71 @@ func FromProtoBuf(ctx *cmd_pb.ChangeContext) *Context { ... }
 ## Generics/Store API Changes
 In 0.1 we had `ListStore` and `CrudStore`. `ListStore` was focused on store configuration and querying operations while `CrudStore` extended `ListStore` with CRUD operations. 
 
-This separation was a function of how the library developed and wasn't a useful distinction. In 0.2 we have the following 
+This separation was a function of how the library developed and wasn't a useful distinction. In 0.2 we have the following primary interfaces
+
+* `Store` - All the non-generic store-user functions
+* `ConfigurableStore` - Extends `Store` with methods needed to configure a store. `Add*Symbol`, etc
+* `storeInternal` - Operations only needed internally. Probably don't need to split of, but keeps them grouped
+* `EntityStore` - Extends `Store` with generic operations on the entity type managed by the store
+
+The reason we need `Store` and `EntityStore` is that Go doesn't have covariant parameters. So if you have a method which takes `Store[any]` you can't pass in a `Store[*Service]`. This means if we don't know the generic type we need an non-generic interface we can use to access the non-generic methods.  
+
+### Child Store Rules
+The 0.2 release formalizes the rules for how parent/child stores interact. This is important to make sure that events are fired where appropriate, and in the right order and to make sure that logic is consistent. Where is is confusing is that if you have an entity which is manged by a child store (for example EdgeService, which is a child of Service), the entity can be updated or deleted using either the parent or child store. 
+
+* Create - Create always happens from correct store. For example a `*Service` can only be created using the parent store and an `*EdgeService` can only be created using the child store. This ensure that everything happens consistently.
+* Update - Updates for child entities should always happen using the Update logic of the child store. So if Update is called using the parent store, it should in some way delegate to the child store.
+* Delete - Deletes should always be run by the parent store, since it will delete the root bucket. However, it must call into the child store to allow additional cleanup to happen. 
+
+To enable these rules, there's a new interface:
+
+```golang
+type ChildStoreStrategy[E Entity] interface {
+	HandleUpdate(ctx MutateContext, entity E, checker FieldChecker) (bool, error)
+	HandleDelete(ctx MutateContext, entity E) error
+	GetStore() Store
+}
+```
+ 
+When `Update` is called on the parent store, it will check will all registered child stores using `HandleUpdate` to see if anyone of them claims the entity and wants to take over the update. If not, it will do the update itself.
+
+Likewise when `Delete` is called on a child store, it will delegate to the parent store. However, the parent will also call `HandleDelete` on all child stores to allow them to run any additional clean logic. Indexes of child stores will be regardless and don't need to be handled explicitly in `HandleDelete`.
+
+### EntityStrategy
+Pre-generics, loading and persisting entities was handled by the entities themselves. Now, it's delegated to a strategy type.
+
+```
+type EntityStrategy[E Entity] interface {
+	NewEntity() E
+	FillEntity(entity E, bucket *TypedBucket)
+	PersistEntity(entity E, ctx *PersistContext)
+}
+```
+
+In most cases, the `EntityStrategy` will likely be the store itself. 
+
+This also removed one of the main uses of the `	impl EntityStore[E]`, which we had been using to instantiate new Entities of the appropriate store type. If though it's no longer strictly necessary, we're still keeping in place, so that when we call store methods internally that may have been overridden by the implementation, we get the right method. 
+
+In a future revision, we should probably remove this and require that overrides be done by implementing methods on the entity strategy or child store strategy.
+
+
+### EntityConstraint
+To implement generic listeners there's a new `EntityConstraint` interface:
+
+```golang
+type EntityConstraint[E Entity] interface {
+	ProcessPreCommit(state *EntityChangeState[E]) error
+	ProcessPostCommit(state *EntityChangeState[E])
+}
+
+type EntityChangeState[E Entity] struct {
+	Id           string
+	Ctx          MutateContext
+	InitialState E
+	FinalState   E
+	store        *BaseStore[E]
+	ChangeType   EntityEventType
+}
+```
+
+This enable events to be registered and get the full pre and post change states, as well as be notified pre and post-commit. 
