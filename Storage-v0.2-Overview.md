@@ -186,3 +186,19 @@ type EntityChangeState[E Entity] struct {
 ```
 
 This enable events to be registered and get the full pre and post change states, as well as be notified pre and post-commit. 
+
+### Store Definition
+Storage v0.2 also a new configuration struct for defining stores.
+
+```golang
+type StoreDefinition[E Entity] struct {
+	EntityType      string
+	EntityStrategy  EntityStrategy[E]
+	BasePath        []string
+	Parent          Store
+	ParentMapper    func(Entity) Entity
+	EntityNotFoundF func(id string) error
+}
+```
+
+This helped simplify store setup a bit.
