@@ -92,7 +92,7 @@ func (rc *RequestContext) NewChangeContext() *change.Context {
 	changeCtx := change.New().SetSource(src)
 
 	if rc.Identity != nil {
-		changeCtx.SetChangeAuthorId(rc.Identity.Id).SetChangeAuthorName(rc.Identity.Name)
+		changeCtx.SetChangeAuthorId(rc.Identity.Id).SetChangeAuthorName(rc.Identity.Name).SetChangeAuthorType("identity")
 	}
 
 	if rc.Request.Form.Has("traceId") {
